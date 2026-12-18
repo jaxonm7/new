@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Launcher</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    #play-btn {
+      padding: 16px 32px;
+      font-size: 20px;
+      font-weight: 700;
+      color: #ffffff;
+      background: #1a1a1a;
+      border: 2px solid #ffffff;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    #play-btn:hover {
+      background: #ffffff;
+      color: #000000;
+    }
+  </style>
+</head>
+<body>
+  <button id="play-btn" type="button">Play Motor Tricks (dosent save)</button>
+
+  <script>
+    const GAME_FILE = "tutoring-acadamy.html";
+
+    document.getElementById("play-btn").addEventListener("click", async () => {
+      const win = window.open("about:blank", "_blank");
+      if (!win) {
+        alert("Pop-up blocked! Please allow pop-ups for this page.");
+        return;
+      }
+
+      try {
+        const res = await fetch(GAME_FILE, { cache: "no-store" });
+        if (!res.ok) throw new Error("Failed to load " + GAME_FILE);
+        let html = await res.text();
+
+        // Prevent the game from reading or writing localStorage so progress isn't saved
+        const noSaveGuard = `<script>
+          (function () {
+            const mem = {};
+            const fakeStorage = {
+              getItem(k) { return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; },
+              setItem(k, v) { mem[k] = String(v); },
+              removeItem(k) { delete mem[k]; },
+              clear() { for (const k in mem) delete mem[k]; },
+              key(i) { return Object.keys(mem)[i] ?? null; },
+              get length() { return Object.keys(mem).length; }
+            };
+            try {
+              Object.defineProperty(window, "localStorage", {
+                configurable: true,
+                get() { return fakeStorage; }
+              });
+            } catch (_) {}
+          })();
+        <\/script>`;
+
+        if (/<head[^>]*>/i.test(html)) {
+          html = html.replace(/<head([^>]*)>/i, `<head$1>${noSaveGuard}`);
+        } else {
+          html = noSaveGuard + html;
+        }
+
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+      } catch (err) {
+        win.document.body.style.background = "#000";
+        win.document.body.style.color = "#fff";
+        win.document.body.style.fontFamily = "sans-serif";
+        win.document.body.textContent = "Could not load " + GAME_FILE + ". Make sure both files are hosted on a web server (not opened as file://).";
+      }
+    });
+  </script>
+</body>
+</html>
