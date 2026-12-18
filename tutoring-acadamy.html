@@ -73,9 +73,11 @@ input[type=text]{width:100%;max-width:220px}
 .peer-row{display:flex;justify-content:space-between;align-items:center;background:#14224a99;padding:8px 10px;margin:0 0 6px;border-radius:3px}
 .peer-row b{font-size:18px;color:var(--cy)}
 .note{font-size:14px;opacity:.75;line-height:1.3;margin:6px 0}
+.name-edit{font:700 18px Arial,sans-serif;background:var(--cy);color:#07101d;border:0;padding:2px 10px;margin-left:2px;cursor:pointer}
+.name-edit:hover{background:var(--gd)}
 </style></head><body>
 <div class="ui" id="ui">
-<div id="chip"><span id="cn">76</span><b class="uname" id="chipname">RIDER</b><b id="mapn"></b><b class="money" id="topcash">$0</b></div>
+<div id="chip"><span id="cn">76</span><b class="uname" id="chipname">RIDER</b><button class="name-edit" id="nameEdit" title="Change player name">&#9998;</button><b id="mapn"></b><b class="money" id="topcash">$0</b></div>
 <div id="nav">
   <button id="b1" class="on">Time Attack</button>
   <button id="b2">Free Roam</button>
@@ -83,6 +85,7 @@ input[type=text]{width:100%;max-width:220px}
   <button id="b3">Maps</button>
   <button id="b5">Shop</button>
   <button id="b4">Garage</button>
+  <button id="b7">Settings</button>
 </div>
 <div id="panel" class="hide"></div>
 <div id="hud" class="hide">
@@ -139,12 +142,19 @@ let sd=7;const rnd=()=>(sd=sd*16807%2147483647)/2147483647;
 let cameraPitch=0.12;
 const sm=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
 const MAPS={forest:{n:'Forest',sky:0x9db8a0,g:0x4d5a2e,tr:0x7a5636,hill:3.2},dirt:{n:'Dirt Track',sky:0x88b8e8,g:0x8a6a45,tr:0x6d4a2c,hill:2.2},city:{n:'City',sky:0xa9b7c4,g:0x6b6f73,tr:0x3d3f43,hill:.3},farm:{n:'Farm Field',sky:0x9fd0f0,g:0x9cae3a,tr:0x7a5a32,hill:1.6},texas:{n:'Texas Town',sky:0xf0b88a,g:0xc4824a,tr:0xa8602f,hill:2.6},brix:{n:'Brixham, Devon',sky:0xb8d4ea,g:0x5f8a3c,tr:0x8a7a5a,hill:3.2},stunt:{n:'Stunt Park',sky:0x6ab0f0,g:0xb89868,tr:0x8a6a40,hill:.5}};
-let MK='city',M=MAPS.city,RMP=[],OBS=[],BUILDINGS=[],gates=[],CARS=[],CASH_DROPS=[],eggMesh=null,eggCollected=false,mode='menu',gm='ta';
+let terrainMesh=null,MK='city',M=MAPS.city,RMP=[],OBS=[],BUILDINGS=[],gates=[],CARS=[],CASH_DROPS=[],eggMesh=null,eggCollected=false,mode='menu',gm='ta';
 const EGG_POS={x:BOUND-24,z:BOUND-24};
 
 // ---------- save data & customization ----------
-let username='Jaxon',num=76,bikeStyle='mx',hatStyle='helmet',faceStyle='open',rainbowMode=false,customColors={};
+let username='Player',num=76,bikeStyle='mx',hatStyle='helmet',faceStyle='open',rainbowMode=false,customColors={};
 let roomCode='BRIXHAM1',spectatingId=null;
+// admin / owner state
+const WORLD_DEF={floor:'',sky:'',floorCol:'',skyCol:'',fog:true,sun:1.25,hills:1};
+let worldCfg=Object.assign({},WORLD_DEF);
+let adminUnlocked=false,ownerUnlocked=false,ownerTag=false,adminSpeed=1,adminFly=false,adminNoClip=false,codeMsg='';
+let bannedNames=new Set(),bannedRooms=new Set(),frozenSet=new Set(),kickedOnce=new Set();
+try{bannedRooms=new Set(JSON.parse(localStorage.getItem('mxbx_banrooms')||'[]'))}catch(_){}
+const texLoader=new T.TextureLoader();texLoader.setCrossOrigin('anonymous');
 // Built-in shared multiplayer server: friends do not need to enter a server URL.
 let multiplayerServerUrl='https://motor-tricks-server.onrender.com';
 let money=0,lapsDone=0,ownedMotors=['m1'],activeMotor='m1',permBoost=0,nitroCdBase=10;
@@ -153,7 +163,9 @@ try{
   if(s){
     money=s.money||0;ownedMotors=s.ownedMotors||['m1'];activeMotor=s.activeMotor||'m1';
     permBoost=s.permBoost||0;nitroCdBase=s.nitroCdBase||10;
-    if(s.username)username=s.username;
+    if(s.username&&s.username!=='Jaxon')username=s.username;
+    adminUnlocked=!!s.adminUnlocked;ownerUnlocked=!!s.ownerUnlocked;ownerTag=!!s.ownerTag;
+    if(Array.isArray(s.bans))bannedNames=new Set(s.bans);
     if(s.num!=null)num=s.num;
     if(s.bikeStyle)bikeStyle=s.bikeStyle;
     if(s.hatStyle)hatStyle=s.hatStyle;
@@ -164,7 +176,7 @@ try{
   }
 }catch(_){}
 function saveData(){
-  try{localStorage.setItem('mxbx_v7',JSON.stringify({money,ownedMotors,activeMotor,permBoost,nitroCdBase,username,num,bikeStyle,hatStyle,faceStyle,rainbowMode,customColors,roomCode}))}catch(_){}
+  try{localStorage.setItem('mxbx_v7',JSON.stringify({adminUnlocked,ownerUnlocked,ownerTag,bans:[...bannedNames],money,ownedMotors,activeMotor,permBoost,nitroCdBase,username,num,bikeStyle,hatStyle,faceStyle,rainbowMode,customColors,roomCode}))}catch(_){}
 }
 function addMoney(amt,reason){
   money+=amt;saveData();
@@ -196,7 +208,7 @@ function makeNameSprite(text,bg='#14224a',fg='#fff'){
   const g=c.getContext('2d');
   g.fillStyle=bg;g.globalAlpha=0.88;g.fillRect(10,12,492,72);
   g.globalAlpha=1;g.strokeStyle='#00d2ff';g.lineWidth=4;g.strokeRect(10,12,492,72);
-  g.fillStyle=fg;g.font='italic 800 46px Arial Narrow,Arial';g.textAlign='center';g.textBaseline='middle';
+  g.fillStyle=fg;g.font='italic 800 '+(text.length>16?34:46)+'px Arial Narrow,Arial';g.textAlign='center';g.textBaseline='middle';
   g.fillText(text,256,50);
   const tex=new T.CanvasTexture(c);
   const s=new T.Sprite(new T.SpriteMaterial({map:tex,depthTest:false}));
@@ -207,7 +219,7 @@ function updateNameSprite(obj,text,bg='#14224a',fg='#fff'){
   const g=obj.ctx;g.clearRect(0,0,512,96);
   g.fillStyle=bg;g.globalAlpha=0.88;g.fillRect(10,12,492,72);
   g.globalAlpha=1;g.strokeStyle='#00d2ff';g.lineWidth=4;g.strokeRect(10,12,492,72);
-  g.fillStyle=fg;g.font='italic 800 46px Arial Narrow,Arial';g.textAlign='center';g.textBaseline='middle';
+  g.fillStyle=fg;g.font='italic 800 '+(text.length>16?34:46)+'px Arial Narrow,Arial';g.textAlign='center';g.textBaseline='middle';
   g.fillText(text,256,50);
   obj.tex.needsUpdate=true;
 }
@@ -220,7 +232,7 @@ function mkRamps(k,free){
   return r;
 }
 function rampH(x,z){let h=0;for(const[rx,rz,a,L,W,H]of RMP){const dx=x-rx,dz=z-rz,u=dx*Math.sin(a)+dz*Math.cos(a),vv=dx*Math.cos(a)-dz*Math.sin(a);if(u>0&&u<L&&Math.abs(vv)<W/2)h+=H*Math.pow(u/L,1.4)*Math.min(1,(W/2-Math.abs(vv))/2)}return h}
-function hgt(x,z){let h=M.hill*.5*(Math.sin(x*.032)*Math.cos(z*.028)*1.5+Math.sin(x*.08+z*.06)*.5);
+function hgt(x,z){let h=M.hill*worldCfg.hills*.5*(Math.sin(x*.032)*Math.cos(z*.028)*1.5+Math.sin(x*.08+z*.06)*.5);
 if(MK=='brix'){h+=Math.max(0,z-150)*.1;h-=sm(-280,-340,x)*7}return h+rampH(x,z)}
 const mat=c=>new T.MeshLambertMaterial({color:c});
 function bx(w,h,d,c,x,z,y0=0,ry=0){const m=new T.Mesh(new T.BoxGeometry(w,h,d),mat(c));m.position.set(x,hgt(x,z)+y0+h/2,z);m.rotation.y=ry;m.castShadow=true;world.add(m);return m}
@@ -354,10 +366,10 @@ const g=new T.PlaneGeometry(WORLD_SIZE,WORLD_SIZE,280,280);g.rotateX(-1.5708);co
 for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i);p.setY(i,hgt(x,z));const d=Math.abs(Math.hypot(x/A,z/B)-1)*120,rh=rampH(x,z);
 c.copy(cg).offsetHSL(0,0,Math.sin(x*.25)*Math.cos(z*.22)*.03);if(k=='farm'&&Math.sin(z*.35)>0)c.offsetHSL(0,0,.05);if(k=='brix'&&p.getY(i)<-.4)c.set(0xd8c48a);if(k=='city'&&(Math.abs(x%70)<6||Math.abs(z%70)<6))c.set(0x2c2c30);
 if(d<9)c.copy(ct);if(rh>.05)c.set(k=='stunt'?0xd2502a:0x9a7448);col.set([c.r,c.g,c.b],i*3)}
-g.setAttribute('color',new T.BufferAttribute(col,3));g.computeVertexNormals();const t=new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true}));t.receiveShadow=true;world.add(t);
+g.setAttribute('color',new T.BufferAttribute(col,3));g.computeVertexNormals();const t=new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true}));t.receiveShadow=true;terrainMesh=t;world.add(t);
 for(let i=1;i<=4;i++){const a=i*Math.PI/2,x=A*Math.cos(a),z=B*Math.sin(a),h=Math.atan2(-A*Math.sin(a),B*Math.cos(a)),gp=new T.Group(),m=new T.MeshBasicMaterial({color:0xffcc00});
 for(const s of[-1,1]){const q=new T.Mesh(new T.CylinderGeometry(.3,.3,7),m);q.position.set(s*7,3.5,0);gp.add(q)}const tb=new T.Mesh(new T.BoxGeometry(14,.6,.6),m);tb.position.y=7;gp.add(tb);gp.position.set(x,hgt(x,z),z);gp.rotation.y=h;gp.visible=gm=='ta';world.add(gp);gates.push({x,z,gp})}
-$('mapn').textContent=M.n}
+$('mapn').textContent=M.n;buildJail();applyWorldVisuals()}
 
 // ---------- shop ----------
 const MOTORS=[
@@ -370,7 +382,7 @@ const BOOSTS=[
   {id:'b_nitro',n:'Speed Boost Tank',cost:150,desc:'Instant +1 Nitrous refill & shorter cooldown'},
   {id:'b_turbo',n:'Supercharger Pack',cost:450,desc:'+25 mph permanent speed upgrade'}
 ];
-function getTopMs(){const m=MOTORS.find(x=>x.id==activeMotor)||MOTORS[0];return (90+m.addMph+permBoost)/2.23694;}
+function getTopMs(){const m=MOTORS.find(x=>x.id==activeMotor)||MOTORS[0];return (90+m.addMph+permBoost)/2.23694*adminSpeed;}
 
 // ---------- bike & customizable rider ----------
 const bm={};const MC={body:0x22c722,plate:0xffffff,frame:0xd8d8d8,jersey:0xf0f0f0,pants:0x2f3542,helmet:0x5533aa,glove:0xd32f2f,boot:0xf4f4f4,seat:0x151515,tire:0x111111,metal:0x9aa0a6,skin:0xe2b08a,visor:0x2dd36f,bala:0x16191f};
@@ -448,7 +460,7 @@ rp.eyeSlit.position.set(0,.03,.17);rp.bandana.position.set(0,-.07,.1);
 rp.collar.rotation.x=1.5708;
 rp.headGroup.add(rp.head,rp.helmetShell,rp.chin,rp.vent,rp.peak,rp.goggleFrame,rp.goggles,rp.goggleStrap,rp.capDome,rp.capBrim,rp.beanie,rp.beanieRim,rp.bala,rp.eyeSlit,rp.bandana);
 scene.add(rp.headGroup);
-const myTag=makeNameSprite(username,'#0b1020','#00d2ff');
+const myTag=makeNameSprite(username+(ownerTag?' ★ OWNER':''),'#0b1020',ownerTag?'#ffd400':'#00d2ff');
 scene.add(myTag.sprite);
 
 function applyRiderStyle(){
@@ -547,6 +559,7 @@ function disconnectRoom(){
 function connectRoom(code){
   const next=(code||'BRIXHAM1').toUpperCase().replace(/[^A-Z0-9_-]/g,'').slice(0,14)||'BRIXHAM1';
   disconnectRoom();roomCode=next;saveData();
+  if(bannedRooms.has(next)){msg('YOU ARE BANNED FROM THIS ROOM',4);return;}
   if(!window.WebSocket){msg('This browser does not support online multiplayer.',4);return;}
   const raw=(multiplayerServerUrl||'').trim();
   if(!raw){msg('SET YOUR ONLINE SERVER URL IN THE MULTIPLAYER PANEL FIRST.',5);netStatus='offline';return;}
@@ -571,6 +584,8 @@ function connectRoom(code){
         disconnectRoom();return;
       }
       if(d.type==='leave'){removePeer(d.id);return;}
+      if(d.type==='admin'){handleAdminMsg(d);return;}
+      if(d.type==='world'){handleWorldMsg(d);return;}
       if(d.type==='roster'){
         (d.players||[]).forEach(q=>{if(q.id!==myId)upsertPeer(q)});
         return;
@@ -587,12 +602,16 @@ function connectRoom(code){
 function upsertPeer(d){
   if(!d||!d.id||d.id===myId)return;
   if(d.map!==MK)return;
+  if(ownerUnlocked&&bannedNames.has(String(d.name||'').toLowerCase())){if(!kickedOnce.has(d.id)){kickedOnce.add(d.id);adminTo(d.id,'kick',{ban:1});}return;}
   if(!peers.has(d.id)){
+    if(ownerUnlocked&&!isDefaultWorld())sendWorld();
     const pm=makePeerMesh(d.name||'Rider',d.col||0xff6a1a);
-    peers.set(d.id,{id:d.id,name:d.name||'Rider',x:d.x||0,y:d.y||0,z:d.z||0,h:d.h||0,col:d.col||0xff6a1a,mesh:pm.mesh,tag:pm.tag,isBot:false,lastSeen:Date.now(),map:d.map});
+    peers.set(d.id,{id:d.id,name:d.name||'Rider',x:d.x||0,y:d.y||0,z:d.z||0,h:d.h||0,col:d.col||0xff6a1a,mesh:pm.mesh,tag:pm.tag,isBot:false,lastSeen:Date.now(),map:d.map,lbl:d.name||'Rider'});
   }
   const peer=peers.get(d.id);
   peer.name=d.name||peer.name;peer.x=Number(d.x)||0;peer.y=Number(d.y)||0;peer.z=Number(d.z)||0;peer.h=Number(d.h)||0;peer.lastSeen=Date.now();
+  peer.own=!!d.own;const lbl=peer.name+(peer.own?' ★ OWNER':'');
+  if(peer.lbl!==lbl){peer.lbl=lbl;updateNameSprite(peer.tag,lbl,'#14224a',peer.own?'#ffd400':'#'+new T.Color(peer.col).getHexString());}
 }
 // ---------- pose ----------
 function pose(){
@@ -775,7 +794,7 @@ function reset(){
     stand:0,standTgt:0,wh:0,whTime:0,whPayTimer:0,whEarned:0,whLegend:false,
     air:false,airT:0,flipsDone:0,flipAccum:0,
     trickOneH:0,trickNoH:0,trickNac:0,trickSup:0,trickPayT:0,
-    ragdoll:false,ragTimer:0,nitro:0,cool:0,t:0,gi:0
+    ragdoll:false,ragTimer:0,nitro:0,cool:0,t:0,gi:0,frozen:false,jailT:0,flyUpT:0
   });
   P.y=hgt(A,0);gates.forEach(g=>g.gp.visible=gm=='ta');
   $('crashpop').classList.add('hide');
@@ -824,6 +843,7 @@ $('specExit').onclick=()=>{spectatingId=null;$('specbar').classList.add('hide');
 
 function handleSpaceAction(){
   if(mode!='play'||P.ragdoll)return;
+  if(adminFly){P.flyUpT=.3;return;}
   const now=performance.now();
   if(now-P.lastSpaceT<340){P.lastSpaceT=0;toggleCarOrBike();}
   else{P.lastSpaceT=now;if(!P.onFoot&&P.inCar===null&&!P.air){P.vy=8.5;P.air=true;P.flipAccum=0;P.flipsDone=0;}}
@@ -892,7 +912,7 @@ function showTutorial(){
   $('tutorialtext').innerHTML='<b>Driving</b><br>Left stick / D-pad steers. RT accelerates and LT reverses. LB brakes. A / X hops; press twice quickly to get on or off the bike.<br><br><b>Stunts</b><br>Use RT / LT while airborne for flips. Y / △ wheelies, RB stands up, and X / □ performs the Superman pose.<br><br><b>Other controls</b><br>B / ○ uses nitro. Press the MENU button for Settings, Leave or Tutorial. On keyboard: hold W to accelerate, hold S to reverse (release to stop), A/D to steer, Space to hop, R for nitro, Esc for menu.';
   $('tutorialpop').classList.remove('hide');
 }
-$('padSettings').onclick=()=>{ $('padmenu').classList.add('hide');panel('rider'); };
+$('padSettings').onclick=()=>{ $('padmenu').classList.add('hide');panel('settings'); };
 $('padFreeRoam').onclick=()=>{ $('padmenu').classList.add('hide');disconnectRoom();start('free');msg('FREE ROAM',1.5); };
 $('padLeave').onclick=()=>{ $('padmenu').classList.add('hide');toMenu(); };
 $('padTutorial').onclick=()=>{ $('padmenu').classList.add('hide');showTutorial(); };
@@ -983,7 +1003,8 @@ function update(dt){
   netTimer+=dt;
   if(netSocket&&netSocket.readyState===WebSocket.OPEN&&netStatus==='online'&&mode==='play'&&gm==='online'&&netTimer>0.05){
     netTimer=0;
-    sendNet({type:'state',id:myId,name:username,map:MK,x:P.x,y:P.y,z:P.z,h:P.h,col:bm.body.color.getHex()});
+    sendNet({type:'state',id:myId,name:username,map:MK,x:P.x,y:P.y,z:P.z,h:P.h,col:bm.body.color.getHex(),own:ownerTag?1:0});
+    worldBeat+=0.05;if(ownerUnlocked&&worldBeat>6&&!isDefaultWorld()){worldBeat=0;sendWorld();}
   }
   // Only real players remain in online lobbies. Stale players are removed.
   const nowMs=Date.now();
@@ -1016,9 +1037,31 @@ function update(dt){
 
   const k=keys,thr=k.KeyW||k.ArrowUp,rev=k.KeyS||k.ArrowDown,brk=k.ControlLeft||k.ControlRight,st=(k.KeyD||k.ArrowRight?1:0)-(k.KeyA||k.ArrowLeft?1:0),whKey=k.ShiftLeft||k.ShiftRight;
   P.t+=dt;if(P.msgT>0&&(P.msgT-=dt)<=0)$('msg').textContent='';if(P.nitro>0)P.nitro-=dt;if(P.cool>0)P.cool-=dt;
+  if(P.frozen||P.jailT>0){
+    if(P.jailT>0){P.jailT-=dt;if(P.jailT<=0){P.jailT=0;P.x=A;P.z=0;P.h=0;P.y=hgt(A,0);msg('RELEASED!',2);}else{P.x=JAIL.x;P.z=JAIL.z;$('prompt').classList.remove('hide');$('prompt').textContent='IN JAIL \u00b7 '+Math.ceil(P.jailT)+'s';}}
+    else{$('prompt').classList.remove('hide');$('prompt').textContent='YOU ARE FROZEN';}
+    P.sp=0;P.vy=0;P.air=false;P.wh=0;P.rx=0;P.y=hgt(P.x,P.z);
+    $('spd').innerHTML='0<small> mph</small>';updateAudio(0,false,false,0);return;
+  }
+  if(adminFly&&P.inCar===null){
+    const fs=(P.nitro>0?75:45)*adminSpeed;
+    if(st!==0)P.h-=st*dt*2.0;
+    const up=(k.Space||P.flyUpT>0)?1:0,dn=(k.ShiftLeft||k.ShiftRight||k.ControlLeft)?1:0;
+    if(P.flyUpT>0)P.flyUpT-=dt;
+    P.sp+=(((thr?1:0)-(rev?1:0))*fs-P.sp)*Math.min(1,3*dt);
+    P.x=Math.max(-BOUND+3,Math.min(BOUND-3,P.x+Math.sin(P.h)*P.sp*dt));
+    P.z=Math.max(-BOUND+3,Math.min(BOUND-3,P.z+Math.cos(P.h)*P.sp*dt));
+    P.y=Math.max(hgt(P.x,P.z)+.4,P.y+(up-dn)*fs*.6*dt);
+    P.vy=0;P.air=true;P.airT=0;P.flipAccum=0;P.flipsDone=0;P.wh=0;
+    P.rx+=((dn-up)*.35-P.rx)*Math.min(1,5*dt);
+    P.steer+=(st*.5-P.steer)*Math.min(1,10*dt);P.lean+=(st*.3-P.lean)*Math.min(1,6*dt);P.spin+=P.sp/.34*dt;
+    $('prompt').classList.remove('hide');$('prompt').textContent='FLY MODE \u00b7 W/S move \u00b7 A/D turn \u00b7 Space up \u00b7 Shift/Ctrl down';
+    $('tricks').textContent='';$('spd').innerHTML=Math.round(Math.abs(P.sp)*2.23694)+'<small> mph</small>';
+    updateAudio(P.sp,thr,false,P.nitro);return;
+  }
 
   if(P.inCar!==null && CARS[P.inCar]){
-    const car=CARS[P.inCar],cMax=P.nitro>0?52:34;
+    const car=CARS[P.inCar],cMax=(P.nitro>0?52:34)*adminSpeed;
     if(brk)car.sp*=1-5*dt;else if(thr)car.sp+=(cMax-car.sp)*2.2*dt;else if(rev)car.sp+=(-16-car.sp)*2.5*dt;else car.sp*=Math.max(0,1-2.2*dt);if(Math.abs(car.sp)<0.12)car.sp=0;
     if(Math.abs(car.sp)>0.2)car.h-=st*dt*1.85*(car.sp>=0?1:-1);
     car.x=Math.max(-BOUND+4,Math.min(BOUND-4,car.x+Math.sin(car.h)*car.sp*dt));
@@ -1032,7 +1075,7 @@ function update(dt){
   }
 
   if(P.onFoot){
-    const wMax=P.nitro>0?18:9.5,moveF=(thr?1:0)-(rev?1:0);
+    const wMax=(P.nitro>0?18:9.5)*adminSpeed,moveF=(thr?1:0)-(rev?1:0);
     if(st!==0)P.h-=st*dt*2.6;
     const fx=Math.sin(P.h),fz=Math.cos(P.h);
     P.walkSp=moveF*wMax;
@@ -1090,9 +1133,9 @@ function update(dt){
 
   P.x=Math.max(-BOUND+3,Math.min(BOUND-3,P.x+fx*P.sp*dt));
   P.z=Math.max(-BOUND+3,Math.min(BOUND-3,P.z+fz*P.sp*dt));
-  const buildingHit=hitBuilding(P.x,P.z);
+  const buildingHit=adminNoClip?null:hitBuilding(P.x,P.z);
   if(buildingHit){triggerWipeout('BUILDING CRASH!','You hit a building!');return;}
-  for(const[ox,oz,r]of OBS){const dx=P.x-ox,dz=P.z-oz,d=Math.hypot(dx,dz);if(d<r+.7&&P.y<hgt(ox,oz)+8){P.sp*=.3;P.x=ox+(d>0?dx/d:1)*(r+.75);P.z=oz+(d>0?dz/d:0)*(r+.75)}}
+  for(const[ox,oz,r]of (adminNoClip?[]:OBS)){const dx=P.x-ox,dz=P.z-oz,d=Math.hypot(dx,dz);if(d<r+.7&&P.y<hgt(ox,oz)+8){P.sp*=.3;P.x=ox+(d>0?dx/d:1)*(r+.75);P.z=oz+(d>0?dz/d:0)*(r+.75)}}
   const gh=hgt(P.x,P.z),free=P.y+P.vy*dt-12*dt*dt;
 
   if(P.air){
@@ -1163,12 +1206,172 @@ function cams(dt,t){
 let last=performance.now();
 setInterval(()=>{const now=performance.now(),dt=Math.min(.05,(now-last)/1000||.016);last=now;if(mode=='play')update(dt);place();parts(dt);cams(dt,now);R.render(scene,cam);},16);
 
+// ---------- admin / owner tools ----------
+const JAIL={x:-BOUND+45,z:-BOUND+45};
+let worldBeat=0;
+const isDefaultWorld=()=>JSON.stringify(worldCfg)===JSON.stringify(WORLD_DEF);
+function myLabel(){return username+(ownerTag?' \u2605 OWNER':'');}
+function refreshMyTag(){updateNameSprite(myTag,myLabel(),'#0b1020',ownerTag?'#ffd400':'#00d2ff');}
+function buildJail(){
+  const y=hgt(JAIL.x,JAIL.z),g=new T.Group(),barM=new T.MeshStandardMaterial({color:0x6b7280,metalness:.8,roughness:.35}),darkM=new T.MeshStandardMaterial({color:0x3a3d44});
+  const slab=new T.Mesh(new T.BoxGeometry(14,1,14),darkM);slab.position.set(0,-.45,0);g.add(slab);
+  for(let i=-7;i<=7.01;i+=1.4)for(const q of[-7,7]){
+    const a=new T.Mesh(new T.CylinderGeometry(.12,.12,7,6),barM);a.position.set(i,3.5,q);g.add(a);
+    const b=new T.Mesh(new T.CylinderGeometry(.12,.12,7,6),barM);b.position.set(q,3.5,i);g.add(b);
+  }
+  const roof=new T.Mesh(new T.BoxGeometry(14.4,.4,14.4),darkM);roof.position.set(0,7.1,0);g.add(roof);
+  g.position.set(JAIL.x,y,JAIL.z);world.add(g);
+  label('JAIL',JAIL.x,y+9.5,JAIL.z,8,2,'#fff','#c0392b');
+}
+function applyWorldVisuals(){
+  const c=worldCfg;sun.intensity=Number(c.sun)||1.25;
+  if(terrainMesh){
+    const m=terrainMesh.material;
+    if(c.floor){
+      texLoader.load(c.floor,tx=>{if(c.floor!==worldCfg.floor||!terrainMesh)return;tx.wrapS=tx.wrapT=T.RepeatWrapping;tx.repeat.set(60,60);tx.anisotropy=4;m.map=tx;m.vertexColors=false;m.color.set(0xffffff);m.needsUpdate=true;},undefined,()=>msg('FLOOR IMAGE FAILED TO LOAD',3));
+    }else{
+      m.map=null;
+      if(c.floorCol){m.vertexColors=false;m.color.set(c.floorCol);}else{m.vertexColors=true;m.color.set(0xffffff);}
+      m.needsUpdate=true;
+    }
+  }
+  if(c.sky){
+    texLoader.load(c.sky,tx=>{if(c.sky!==worldCfg.sky)return;tx.mapping=T.EquirectangularReflectionMapping;scene.background=tx;scene.fog=null;},undefined,()=>msg('SKY IMAGE FAILED TO LOAD',3));
+  }else{
+    const col=c.skyCol||M.sky;scene.background=new T.Color(col);scene.fog=c.fog?new T.FogExp2(col,.0023):null;
+  }
+}
+function cleanCfg(c){
+  c=c||{};
+  const url=x=>(typeof x==='string'&&/^https?:\/\//i.test(x.trim()))?x.trim().slice(0,500):'';
+  const col=x=>(typeof x==='string'&&/^#[0-9a-f]{6}$/i.test(x))?x:'';
+  const hl=c.hills==null?1:Number(c.hills);
+  return{floor:url(c.floor),sky:url(c.sky),floorCol:col(c.floorCol),skyCol:col(c.skyCol),fog:c.fog!==false,sun:Math.min(3,Math.max(.3,Number(c.sun)||1.25)),hills:Math.min(3,Math.max(0,isFinite(hl)?hl:1))};
+}
+function setWorld(cfg){
+  const oldHills=worldCfg.hills;worldCfg=Object.assign({},WORLD_DEF,cfg);
+  if(Number(worldCfg.hills)!==Number(oldHills))loadMap(MK,gm!='ta');else applyWorldVisuals();
+}
+function sendWorld(){sendNet({type:'world',from:myId,cfg:worldCfg});}
+function handleWorldMsg(d){
+  if(!d||gm!=='online'||mode!=='play')return;
+  const sdr=peers.get(d.from);if(!sdr||!sdr.own)return;
+  const cfg=cleanCfg(d.cfg);
+  if(JSON.stringify(cfg)!==JSON.stringify(worldCfg))setWorld(cfg);
+}
+function adminTo(id,action,extra){return sendNet(Object.assign({type:'admin',from:myId,to:id,action},extra||{}));}
+function saveBans(){try{localStorage.setItem('mxbx_banrooms',JSON.stringify([...bannedRooms]))}catch(_){}}
+function jailMe(sec){
+  if(P.ragdoll)reset();
+  P.inCar=null;P.onFoot=false;adminFly=false;
+  P.x=JAIL.x;P.z=JAIL.z;P.y=hgt(P.x,P.z);P.sp=0;P.vy=0;P.air=false;P.wh=0;P.rx=0;P.jailT=sec;
+  msg('YOU HAVE BEEN JAILED!',2.5);
+}
+function setFly(on){adminFly=on;if(!on){P.rx=0;P.vy=0;P.sp*=.5;P.air=true;}msg(on?'FLY MODE ON':'FLY MODE OFF',1.4);}
+function handleAdminMsg(d){
+  if(!d||d.to!==myId)return;
+  const sdr=peers.get(d.from);if(!sdr||!sdr.own)return;
+  if(d.action==='money'){const a=Math.max(0,Math.min(1e9,Math.floor(Number(d.amt)||0)));if(a)addMoney(a,'FROM THE OWNER!');}
+  else if(d.action==='freeze'){P.frozen=!!d.on;msg(P.frozen?'YOU HAVE BEEN FROZEN!':'YOU ARE UNFROZEN',2.5);}
+  else if(d.action==='jail')jailMe(10);
+  else if(d.action==='kick'){
+    if(d.ban){bannedRooms.add(roomCode);saveBans();}
+    const why=d.ban?'You were banned from this room.':'You were kicked from the room.';
+    toMenu();setTimeout(()=>alert(why),60);
+  }
+}
+function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
+function secH(p,t){p.appendChild(el('h3',null,t));}
+function noteP(p,t){const n=el('p','note',t);p.appendChild(n);return n;}
+function ubtn(p,t,cb){const b=el('button','optbtn',t);b.onclick=cb;p.appendChild(b);return b;}
+function toggleBtn(p,label,get,set){const b=el('button','optbtn');const sync=()=>{b.textContent=label+': '+(get()?'ON':'OFF');b.classList.toggle('on',!!get());};sync();b.onclick=()=>{set(!get());sync();};b.style.margin='0 6px 6px 0';p.appendChild(b);return b;}
+function rangeRow(p,label,min,max,step,val,onInput,fmt){
+  const r=el('div','row'),lab=el('p',null,label+': '),out=el('b',null,fmt(val));lab.appendChild(out);r.appendChild(lab);
+  const inp=document.createElement('input');inp.type='range';inp.min=min;inp.max=max;inp.step=step;inp.value=val;inp.style.width='100%';
+  inp.oninput=()=>{const n=Number(inp.value);out.textContent=fmt(n);onInput(n);};r.appendChild(inp);p.appendChild(r);
+}
+function renderAdmin(p){
+  secH(p,'Admin Panel');
+  rangeRow(p,'Speed',1,10,.5,adminSpeed,n=>{adminSpeed=n},n=>n+'x');
+  toggleBtn(p,'Fly',()=>adminFly,on=>setFly(on));
+  toggleBtn(p,'No Clip',()=>adminNoClip,on=>{adminNoClip=on;msg(on?'NO CLIP ON':'NO CLIP OFF',1.4);});
+  noteP(p,'Fly: W/S move, A/D turn, Space up, Shift/Ctrl down. No Clip lets you ride through buildings and objects.');
+  const r=el('div','row');r.appendChild(el('p',null,'Set money'));
+  const box=el('div','code-box'),inp=document.createElement('input');inp.type='number';inp.min=0;inp.value=money;inp.style.width='150px';
+  const go=el('button','buybtn','Set');
+  go.onclick=()=>{money=Math.max(0,Math.min(999999999,Math.floor(Number(inp.value)||0)));saveData();$('topcash').textContent='$'+money.toLocaleString();msg('MONEY SET TO $'+money.toLocaleString(),1.6);};
+  box.appendChild(inp);box.appendChild(go);r.appendChild(box);p.appendChild(r);
+  ubtn(p,'Lock Admin Panel',()=>{adminUnlocked=false;adminFly=false;adminNoClip=false;adminSpeed=1;saveData();panel('settings');});
+}
+function renderOwner(p){
+  secH(p,'Owner Menu');
+  toggleBtn(p,'Owner Tag',()=>ownerTag,on=>{ownerTag=on;saveData();refreshMyTag();msg(on?'OWNER TAG CLAIMED':'OWNER TAG REMOVED',1.6);});
+  secH(p,'Customize World');
+  noteP(p,'Changes are sent to everyone in your online room. Image links must be public https links (for example Imgur or your own site). Use a wide 2:1 panorama for the sky. The floor image also covers the hills.');
+  const c=worldCfg,F={},W={sun:c.sun,hills:c.hills,fog:c.fog};
+  const field=(label,key,ph)=>{const r=el('div','row');r.appendChild(el('p',null,label));const i=document.createElement('input');i.type='text';i.placeholder=ph;i.value=c[key]||'';r.appendChild(i);p.appendChild(r);F[key]=i;};
+  field('Floor image link','floor','https://.../grass.jpg');
+  field('Skybox image link','sky','https://.../sky.jpg');
+  const colRow=(label,key,def)=>{const r=el('div','row'),l=el('p'),cb=document.createElement('input');cb.type='checkbox';cb.checked=!!c[key];l.appendChild(cb);l.appendChild(document.createTextNode(' '+label));r.appendChild(l);const i=document.createElement('input');i.type='color';i.value=c[key]||def;r.appendChild(i);p.appendChild(r);F[key]={cb,i};};
+  colRow('Use custom floor colour','floorCol','#4d5a2e');
+  colRow('Use custom sky colour','skyCol','#88b8e8');
+  toggleBtn(p,'Fog',()=>W.fog,on=>{W.fog=on;});
+  rangeRow(p,'Sun brightness',.3,3,.05,W.sun,n=>{W.sun=n},n=>n.toFixed(2));
+  rangeRow(p,'Hill height',0,3,.1,W.hills,n=>{W.hills=n},n=>n.toFixed(1)+'x');
+  ubtn(p,'Apply to Everyone',()=>{
+    setWorld(cleanCfg({floor:F.floor.value,sky:F.sky.value,floorCol:F.floorCol.cb.checked?F.floorCol.i.value:'',skyCol:F.skyCol.cb.checked?F.skyCol.i.value:'',fog:W.fog,sun:W.sun,hills:W.hills}));
+    sendWorld();msg('WORLD UPDATED',1.6);
+  }).classList.add('on');
+  ubtn(p,'Reset World',()=>{setWorld(cleanCfg({}));sendWorld();panel('settings');});
+
+  secH(p,'Players Online');
+  const real=[...peers.values()].filter(q=>!q.isBot);
+  if(mode!=='play'||gm!=='online'||!real.length)noteP(p,'Join an online room to moderate players (open Settings in-game with Esc). Riders appear here once they are in your room.');
+  real.forEach(q=>{
+    const row=el('div','shop-item');row.style.cssText='flex-direction:column;align-items:stretch';
+    row.appendChild(el('b',null,q.name+(q.own?' \u2605 OWNER':'')));
+    const line=el('div','opts'),amt=document.createElement('input');amt.type='number';amt.min=1;amt.value=1000;amt.style.width='110px';line.appendChild(amt);
+    ubtn(line,'Give $',()=>{const a=Math.floor(Number(amt.value)||0);adminTo(q.id,'money',{amt:a});msg('SENT $'+a.toLocaleString()+' TO '+q.name,1.6);});
+    const fb=ubtn(line,frozenSet.has(q.id)?'Unfreeze':'Freeze',()=>{const on=!frozenSet.has(q.id);if(on)frozenSet.add(q.id);else frozenSet.delete(q.id);adminTo(q.id,'freeze',{on});fb.textContent=on?'Unfreeze':'Freeze';});
+    ubtn(line,'Jail 10s',()=>{adminTo(q.id,'jail',{sec:10});msg(q.name+' JAILED',1.4);});
+    ubtn(line,'Kick',()=>{adminTo(q.id,'kick');msg(q.name+' KICKED',1.4);});
+    ubtn(line,'Ban',()=>{bannedNames.add(q.name.toLowerCase());saveData();adminTo(q.id,'kick',{ban:1});panel('settings');});
+    row.appendChild(line);p.appendChild(row);
+  });
+  ubtn(p,'Refresh players',()=>panel('settings'));
+  if(bannedNames.size){
+    secH(p,'Banned players');
+    [...bannedNames].forEach(n=>{const r=el('div','peer-row');r.appendChild(el('b',null,n));ubtn(r,'Unban',()=>{bannedNames.delete(n);saveData();panel('settings');});p.appendChild(r);});
+  }
+}
+function renderSettings(p){
+  secH(p,'Game');
+  ubtn(p,'How to Play',()=>{p.classList.add('hide');showTutorial();});
+  if(adminUnlocked)renderAdmin(p);
+  if(ownerUnlocked)renderOwner(p);
+  secH(p,'Secret Code');
+  const box=el('div','code-box');
+  box.innerHTML='<input type="text" id="scode" placeholder="Enter code..." autocomplete="off"><button class="buybtn" id="sbtn">Redeem</button>';
+  p.appendChild(box);
+  const status=noteP(p,codeMsg);codeMsg='';
+  const redeem=()=>{
+    const val=($('scode').value||'').trim().toLowerCase().replace(/\s+/g,'');
+    if(val==='rainbow202'||val==='rainbow2026'){rainbowMode=true;saveData();status.textContent='Rainbow mode unlocked!';}
+    else if(val==='jaxon2026webs'){adminUnlocked=true;saveData();codeMsg='Admin panel unlocked!';panel('settings');return;}
+    else if(val==='ownermenu12'){ownerUnlocked=true;saveData();codeMsg='Owner menu unlocked!';panel('settings');return;}
+    else status.textContent='Invalid code';
+    $('scode').value='';
+  };
+  $('sbtn').onclick=redeem;
+  $('scode').onkeydown=e=>{if(e.key==='Enter')redeem();};
+}
+
 // ---------- panels: Maps, Shop, Garage, Online Co-op ----------
 const ROWS=[['body','Bike colour'],['frame','Bike frame'],['seat','Bike seat'],['tire','Tyres'],['plate','Number plate'],['jersey','Jersey'],['pants','Pants'],['helmet','Helmet / Hat'],['visor','Visor'],['glove','Gloves']];
 function panel(t){
   const p=$('panel');p.classList.remove('hide');p.innerHTML='';
   const hdr=document.createElement('h2');
-  const titles={maps:'Choose Map',shop:'Shop · $'+money.toLocaleString(),rider:'Garage',online:'Online Multiplayer'};
+  const titles={maps:'Choose Map',shop:'Shop · $'+money.toLocaleString(),rider:'Garage',online:'Online Multiplayer',settings:'Settings'};
   hdr.innerHTML='<span>'+titles[t]+'</span><button class="optbtn" id="pclose">X</button>';
   p.appendChild(hdr);$('pclose').onclick=()=>p.classList.add('hide');
 
@@ -1195,7 +1398,7 @@ function panel(t){
     for(const [id,pr] of peers){
       if(pr.isBot)continue;
       const row=document.createElement('div');row.className='peer-row';
-      row.innerHTML='<b>'+pr.name+'</b>';
+      const nb=document.createElement('b');nb.textContent=pr.name;row.appendChild(nb);
       const sb=document.createElement('button');sb.className='optbtn';sb.textContent='Spectate';
       sb.onclick=()=>{spectatePeer(id);p.classList.add('hide');};
       row.appendChild(sb);p.appendChild(row);
@@ -1218,31 +1421,19 @@ function panel(t){
       btn.onclick=()=>{if(money>=b.cost){money-=b.cost;if(b.id=='b_nitro'){P.cool=0;nitroCdBase=Math.max(3,nitroCdBase-2);msg('NITROUS READY!');}if(b.id=='b_turbo'){permBoost+=25;msg('+25 MPH BOOST!');}saveData();$('topcash').textContent='$'+money.toLocaleString();panel('shop');}};
       d.appendChild(btn);p.appendChild(d);
     });
+  } else if(t=='settings'){
+    renderSettings(p);
   } else {
     // Garage: Username, Random Color, Secret Code, Bike Style, Hat, Face, Colors
     const rName=document.createElement('div');rName.className='row';
-    rName.innerHTML='<p>Username & Race Number</p><div style="display:flex;gap:8px;align-items:center"><input type="text" id="un" maxlength="16" value="'+username+'"><input type="number" id="nn" min="1" max="999" value="'+num+'"></div>';
+    rName.innerHTML='<p>Race Number</p><div style="display:flex;gap:8px;align-items:center"><input type="number" id="nn" min="1" max="999" value="'+num+'"></div>';
     p.appendChild(rName);
-    $('un').oninput=e=>{username=e.target.value||'RIDER';$('chipname').textContent=username;updateNameSprite(myTag,username,'#0b1020','#00d2ff');saveData();};
     $('nn').oninput=e=>{num=e.target.value||0;$('cn').textContent=num;drawNum();saveData();};
 
     const rRand=document.createElement('button');rRand.className='optbtn on';rRand.textContent='Random Colors!';rRand.style.marginBottom='10px';
     rRand.onclick=()=>{rainbowMode=false;customColors={};randomColors();saveData();msg('RANDOM COLORS!',1.0);};
     p.appendChild(rRand);
 
-    const hCode=document.createElement('h3');hCode.textContent='Secret Code';p.appendChild(hCode);
-    const cRow=document.createElement('div');cRow.className='code-box';
-    cRow.innerHTML='<input type="text" id="scode" placeholder="Enter code..."><button class="buybtn" id="sbtn">Redeem</button>';
-    p.appendChild(cRow);
-    $('sbtn').onclick=()=>{
-      const val=($('scode').value||'').trim().toLowerCase();
-      if(val.replace(/\s+/g,'')==='rainbow202'||val.replace(/\s+/g,'')==='rainbow2026'){
-        rainbowMode=true;saveData();msg('RAINBOW MODE UNLOCKED!',2.4);
-      } else {
-        msg('Invalid code',1.2);
-      }
-      $('scode').value='';
-    };
 
     const addOptRow=(label,items,cur,cb)=>{
       const h=document.createElement('h3');h.textContent=label;p.appendChild(h);
@@ -1270,11 +1461,12 @@ function panel(t){
 }
 
 function spectatePeer(id){if(!peers.has(id))return;if(mode!='play')start('online');spectatingId=id;$('specbar').classList.remove('hide');$('spectext').textContent='SPECTATING: '+(peers.get(id).name||'RIDER');}
-function nav(i){['b1','b2','b6','b3','b5','b4'].forEach((b,j)=>$(b).classList.toggle('on',j==i))}
+function nav(i){['b1','b2','b6','b3','b5','b4','b7'].forEach((b,j)=>$(b).classList.toggle('on',j==i))}
 function start(g){
   if(g!=='online')disconnectRoom();
   gm=g;mode='play';cameraPitch=0.12;initAudio();spectatingId=null;$('padmenu').classList.add('hide');$('tutorialpop').classList.add('hide');
   clearBots();
+  if(g!=='online'&&!ownerUnlocked)worldCfg=Object.assign({},WORLD_DEF);
   loadMap(MK,g!='ta');reset();cy_=P.h;
   $('nav').classList.add('hide');$('chip').classList.add('hide');$('panel').classList.add('hide');$('hud').classList.remove('hide');
   msg(g=='ta'?'GO! Lap 1 = $100':(g=='online'?'LAN ONLINE · '+roomCode:'FREE ROAM · SE Corner = $1,000 Egg'),2.1);
@@ -1284,7 +1476,7 @@ function toMenu(){
   mode='menu';spectatingId=null;clearBots();$('padmenu').classList.add('hide');$('tutorialpop').classList.add('hide');
   $('nav').classList.remove('hide');$('chip').classList.remove('hide');$('hud').classList.add('hide');
   $('whhud').classList.add('hide');$('crashpop').classList.add('hide');$('prompt').classList.add('hide');$('specbar').classList.add('hide');
-  P.sp=0;loadMap(MK,false);reset();$('panel').classList.add('hide');
+  P.sp=0;if(!ownerUnlocked)worldCfg=Object.assign({},WORLD_DEF);loadMap(MK,false);reset();$('panel').classList.add('hide');
 }
 $('b1').onclick=()=>start('ta');
 $('b2').onclick=()=>start('free');
@@ -1292,9 +1484,12 @@ $('b6').onclick=()=>{nav(2);panel('online')};
 $('b3').onclick=()=>{nav(3);panel('maps')};
 $('b5').onclick=()=>{nav(4);panel('shop')};
 $('b4').onclick=()=>{nav(5);panel('rider')};
+$('b7').onclick=()=>{nav(6);panel('settings')};
 $('chipname').textContent=username;
 $('cn').textContent=num;
 $('topcash').textContent='$'+money.toLocaleString();
 randomColors();applySavedColors();
+function setPlayerName(n){n=(n||'').trim().slice(0,16)||'Player';username=n;saveData();$('chipname').textContent=username;refreshMyTag();}
+$('nameEdit').onclick=()=>{const n=prompt('Enter your player name:',username);if(n!==null)setPlayerName(n);};
 loadMap('city',false);reset();
 </script></body></html>
